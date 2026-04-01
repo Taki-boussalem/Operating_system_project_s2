@@ -1,0 +1,26 @@
+{
+  "cpu": {
+    "model":        "AMD Ryzen 5 7535HS with Radeon Graphics",
+    "architecture": "x86_64",
+    "cores":        "6",
+    "threads":      "2"
+  },
+  "gpu": ["Radeon RX 6400/6500 XT/6500M","Radeon 680M"],
+  "ram": {
+    "total":     "14Gi",
+    "used":      "9Gi",
+    "available": "4.8Gi"
+  },
+  "disk": {
+    "size":      "203G",
+    "used":      "52G",
+    "available": "150G"
+  },
+  "network": [{"interface":"lo","ip":"127.0.0.1/8","mac":"00:00:00:00:00:00"},{"interface":"eno1","ip":"","mac":"10:b6:76:7e:5b:c5"},{"interface":"wlo1","ip":"10.245.81.15/24","mac":"8e:13:84:e7:1e:e5"}],
+  "motherboard": {
+    "manufacturer": "HP",
+    "product":      "8D07",
+    "version":      "34.17"
+  },
+  "usb_devices": ["Linux Foundation 2.0 root hub","Chicony Electronics Co., Ltd HP Wide Vision HD Camera","Realtek Semiconductor Corp. Bluetooth Radio","Linux Foundation 3.0 root hub","Linux Foundation 2.0 root hub","Linux Foundation 3.0 root hub","Linux Foundation 2.0 root hub","Linux Foundation 2.0 root hub","Linux Foundation 3.0 root hub","Linux Foundation 2.0 root hub","Linux Foundation 3.0 root hub"]
+}

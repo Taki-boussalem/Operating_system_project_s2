@@ -1,0 +1,13 @@
+{
+  "os": "fedora GNU/Linux",
+  "kernel": "Linux",
+  "kernel_version": "6.19.8-200.fc43.x86_64",
+  "uptime": "up 2 days, 8 hours, 23 minutes",
+  "sys_arch": "x86_64",
+  "num_packages": 7062,
+  "users": ["taki_the_math_lover","user1"], 
+  "tcp_port_count": 8,
+  "tcp_ports": ["tcp 53","tcp 6463","tcp 53","tcp 5355","tcp 36777","tcp 631","tcp 5355","tcp 631"],
+  "udp_port_count": 14,
+  "udp_ports": ["udp 53","udp 53","udp 323","udp 3702","udp 3702","udp 5353","udp 5355","udp 54990","udp 323","udp 43266","udp 3702","udp 3702","udp 5353","udp 5355"]
+}

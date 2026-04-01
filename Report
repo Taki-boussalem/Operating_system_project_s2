@@ -1,0 +1,541 @@
+#!/bin/bash
+# ─────────────────────────────────────────────────────────────────────────────
+# System Audit Report Generator
+# Reads hw_info.json and sw_commands.json
+# Exports to: HTML | TXT | CSV | JSON
+# ─────────────────────────────────────────────────────────────────────────────
+
+HW_FILE="hardware_info.json"
+SW_FILE="sw_commands.json"
+TIMESTAMP=$(date -u +"%Y-%m-%d %H:%M:%S UTC")
+FILENAME_TS=$(date +"%Y%m%d_%H%M%S")
+
+# ── COLORS ────────────────────────────────────────────────────────────────────
+CYAN="\033[96m"
+GREEN="\033[92m"
+YELLOW="\033[93m"
+RED="\033[91m"
+DIM="\033[2m"
+BOLD="\033[1m"
+RESET="\033[0m"
+
+# ── BANNER ────────────────────────────────────────────────────────────────────
+banner() {
+  echo -e "
+${CYAN}${BOLD}╔══════════════════════════════════════════════╗
+║       SYSTEM AUDIT REPORT GENERATOR         ║
+║   Reads hw_info.json + sw_commands.json     ║
+╚══════════════════════════════════════════════╝${RESET}
+"
+}
+
+# ── CHECK DEPS ────────────────────────────────────────────────────────────────
+check_deps() {
+  if ! command -v jq &>/dev/null; then
+    echo -e "${RED}[ERROR] 'jq' is required but not installed.${RESET}"
+    echo -e "${DIM}Install it with: sudo apt install jq  OR  sudo dnf install jq${RESET}"
+    exit 1
+  fi
+  if ! command -v pandoc &>/dev/null; then
+    echo -e "${RED}[ERROR] 'pandoc' is required but not installed.${RESET}"
+    echo -e "${DIM}Install it with: sudo apt install pandoc texlive-latex-base texlive-fonts-recommended${RESET}"
+    exit 1
+  fi
+}
+
+# ── CHECK INPUT FILES ─────────────────────────────────────────────────────────
+check_files() {
+  local missing=0
+  for f in "$HW_FILE" "$SW_FILE"; do
+    if [[ ! -f "$f" ]]; then
+      echo -e "${RED}[ERROR] Missing file: $f${RESET}"
+      missing=1
+    fi
+  done
+  [[ $missing -eq 1 ]] && exit 1
+}
+
+# ── PARSE JSON ────────────────────────────────────────────────────────────────
+parse_data() {
+  # Software
+  OS=$(jq -r '.os' "$SW_FILE")
+  KERNEL=$(jq -r '.kernel' "$SW_FILE")
+  KVER=$(jq -r '.kernel_version' "$SW_FILE")
+  UPTIME=$(jq -r '.uptime' "$SW_FILE")
+  ARCH=$(jq -r '.sys_arch' "$SW_FILE")
+  PKGS=$(jq -r '.num_packages' "$SW_FILE")
+  USERS=$(jq -r '.users | join(", ")' "$SW_FILE")
+  TCP_COUNT=$(jq -r '.tcp_port_count' "$SW_FILE")
+  UDP_COUNT=$(jq -r '.udp_port_count' "$SW_FILE")
+  TCP_PORTS=$(jq -r '.tcp_ports | unique | join(", ")' "$SW_FILE")
+  UDP_PORTS=$(jq -r '.udp_ports | unique | join(", ")' "$SW_FILE")
+
+  # Hardware
+  CPU_MODEL=$(jq -r '.cpu.model' "$HW_FILE")
+  CPU_ARCH=$(jq -r '.cpu.architecture' "$HW_FILE")
+  CPU_CORES=$(jq -r '.cpu.cores' "$HW_FILE")
+  CPU_THREADS=$(jq -r '.cpu.threads' "$HW_FILE")
+  GPU=$(jq -r '.gpu | join(", ")' "$HW_FILE")
+  RAM_TOTAL=$(jq -r '.ram.total' "$HW_FILE")
+  RAM_USED=$(jq -r '.ram.used' "$HW_FILE")
+  RAM_AVAIL=$(jq -r '.ram.available' "$HW_FILE")
+  DISK_SIZE=$(jq -r '.disk.size' "$HW_FILE")
+  DISK_USED=$(jq -r '.disk.used' "$HW_FILE")
+  DISK_AVAIL=$(jq -r '.disk.available' "$HW_FILE")
+  MB_MFR=$(jq -r '.motherboard.manufacturer | ltrimstr(" ") | rtrimstr(" ")' "$HW_FILE")
+  MB_PROD=$(jq -r '.motherboard.product | ltrimstr(" ") | rtrimstr(" ")' "$HW_FILE")
+  MB_VER=$(jq -r '.motherboard.version | ltrimstr(" ") | rtrimstr(" ")' "$HW_FILE")
+  USB=$(jq -r '.usb_devices | unique | join(", ")' "$HW_FILE")
+
+  # Network as formatted string
+  NET=$(jq -r '.network[] | "\(.interface)  IP:\(.ip // "N/A")  MAC:\(.mac)"' "$HW_FILE")
+}
+
+# ── MENU ──────────────────────────────────────────────────────────────────────
+show_menu() {
+  echo -e "${BOLD}Choose export format:${RESET}\n"
+  echo -e "  ${CYAN}[1]${RESET}  HTML"
+  echo -e "  ${CYAN}[2]${RESET}  TXT"
+  echo -e "  ${CYAN}[3]${RESET}  CSV"
+  echo -e "  ${CYAN}[4]${RESET}  JSON  (merged snapshot)"
+  echo -e "  ${CYAN}[5]${RESET}  PDF"
+  echo -e "  ${CYAN}[6]${RESET}  ALL"
+  echo
+}
+
+get_choice() {
+  while true; do
+    read -rp "$(echo -e "${YELLOW}Enter your choice (1-6): ${RESET}")" choice
+    case "$choice" in
+    1 | 2 | 3 | 4 | 5 | 6)
+      echo "$choice"
+      return
+      ;;
+    *) echo -e "${RED}  Invalid choice. Enter a number from 1 to 6.${RESET}" ;;
+    esac
+  done
+}
+
+# ── TXT EXPORT ────────────────────────────────────────────────────────────────
+export_txt() {
+  local out="system_audit_${FILENAME_TS}.txt"
+  local sep
+  sep=$(printf '=%.0s' {1..60})
+
+  {
+    echo "$sep"
+    echo "  SYSTEM AUDIT REPORT"
+    echo "  Generated: $TIMESTAMP"
+    echo "$sep"
+    echo ""
+    echo "  --- Operating System ---"
+    printf "  %-22s: %s\n" "OS" "$OS"
+    printf "  %-22s: %s\n" "Kernel" "$KERNEL"
+    printf "  %-22s: %s\n" "Kernel Version" "$KVER"
+    printf "  %-22s: %s\n" "Architecture" "$ARCH"
+    printf "  %-22s: %s\n" "Uptime" "$UPTIME"
+    printf "  %-22s: %s\n" "Packages" "$PKGS"
+    printf "  %-22s: %s\n" "Logged-in Users" "$USERS"
+    echo ""
+    echo "  --- Hardware ---"
+    printf "  %-22s: %s\n" "CPU Model" "$CPU_MODEL"
+    printf "  %-22s: %s\n" "CPU Arch" "$CPU_ARCH"
+    printf "  %-22s: %s\n" "CPU Cores" "$CPU_CORES"
+    printf "  %-22s: %s\n" "CPU Threads" "$CPU_THREADS"
+    printf "  %-22s: %s\n" "GPU" "$GPU"
+    printf "  %-22s: %s\n" "RAM Total" "$RAM_TOTAL"
+    printf "  %-22s: %s\n" "RAM Used" "$RAM_USED"
+    printf "  %-22s: %s\n" "RAM Available" "$RAM_AVAIL"
+    printf "  %-22s: %s\n" "Disk Size" "$DISK_SIZE"
+    printf "  %-22s: %s\n" "Disk Used" "$DISK_USED"
+    printf "  %-22s: %s\n" "Disk Available" "$DISK_AVAIL"
+    printf "  %-22s: %s\n" "Motherboard" "$MB_MFR $MB_PROD v$MB_VER"
+    echo ""
+    echo "  --- Network ---"
+    while IFS= read -r line; do
+      printf "  %s\n" "$line"
+    done <<<"$NET"
+    echo ""
+    echo "  --- Ports ---"
+    printf "  %-22s: %s\n" "TCP Count" "$TCP_COUNT"
+    printf "  %-22s: %s\n" "TCP Ports" "$TCP_PORTS"
+    printf "  %-22s: %s\n" "UDP Count" "$UDP_COUNT"
+    printf "  %-22s: %s\n" "UDP Ports" "$UDP_PORTS"
+    echo ""
+    echo "  --- USB Devices ---"
+    printf "  %s\n" "$USB"
+    echo ""
+    echo "$sep"
+    echo "  END OF REPORT"
+    echo "$sep"
+  } >"$out"
+
+  echo "$out"
+}
+
+# ── CSV EXPORT ────────────────────────────────────────────────────────────────
+export_csv() {
+  local out="system_audit_${FILENAME_TS}.csv"
+
+  {
+    echo "Field,Value"
+    printf '"%s","%s"\n' "OS" "$OS"
+    printf '"%s","%s"\n' "Kernel" "$KERNEL"
+    printf '"%s","%s"\n' "Kernel Version" "$KVER"
+    printf '"%s","%s"\n' "Architecture" "$ARCH"
+    printf '"%s","%s"\n' "Uptime" "$UPTIME"
+    printf '"%s","%s"\n' "Packages" "$PKGS"
+    printf '"%s","%s"\n' "Logged-in Users" "$USERS"
+    printf '"%s","%s"\n' "TCP Port Count" "$TCP_COUNT"
+    printf '"%s","%s"\n' "TCP Ports" "$TCP_PORTS"
+    printf '"%s","%s"\n' "UDP Port Count" "$UDP_COUNT"
+    printf '"%s","%s"\n' "UDP Ports" "$UDP_PORTS"
+    printf '"%s","%s"\n' "CPU Model" "$CPU_MODEL"
+    printf '"%s","%s"\n' "CPU Arch" "$CPU_ARCH"
+    printf '"%s","%s"\n' "CPU Cores" "$CPU_CORES"
+    printf '"%s","%s"\n' "CPU Threads" "$CPU_THREADS"
+    printf '"%s","%s"\n' "GPU" "$GPU"
+    printf '"%s","%s"\n' "RAM Total" "$RAM_TOTAL"
+    printf '"%s","%s"\n' "RAM Used" "$RAM_USED"
+    printf '"%s","%s"\n' "RAM Available" "$RAM_AVAIL"
+    printf '"%s","%s"\n' "Disk Size" "$DISK_SIZE"
+    printf '"%s","%s"\n' "Disk Used" "$DISK_USED"
+    printf '"%s","%s"\n' "Disk Available" "$DISK_AVAIL"
+    printf '"%s","%s"\n' "Motherboard" "$MB_MFR $MB_PROD v$MB_VER"
+    printf '"%s","%s"\n' "USB Devices" "$USB"
+    while IFS= read -r line; do
+      printf '"%s","%s"\n' "Network" "$line"
+    done <<<"$NET"
+  } >"$out"
+
+  echo "$out"
+}
+
+# ── JSON EXPORT ───────────────────────────────────────────────────────────────
+export_json() {
+  local out="system_audit_${FILENAME_TS}.json"
+
+  jq -n \
+    --arg ts "$TIMESTAMP" \
+    --slurpfile sw "$SW_FILE" \
+    --slurpfile hw "$HW_FILE" \
+    '{report_generated: $ts, software: $sw[0], hardware: $hw[0]}' >"$out"
+
+  echo "$out"
+}
+
+# ── HTML EXPORT ───────────────────────────────────────────────────────────────
+export_html() {
+  local out="system_audit_${FILENAME_TS}.html"
+
+  # Build network table rows
+  local net_rows=""
+  while IFS= read -r line; do
+    local iface ip mac
+    iface=$(echo "$line" | awk '{print $1}')
+    ip=$(echo "$line" | grep -oP 'IP:\K[^\s]+')
+    mac=$(echo "$line" | grep -oP 'MAC:\K[^\s]+')
+    [[ "$ip" == "N/A" || -z "$ip" ]] && ip_cell="<em>not assigned</em>" || ip_cell="$ip"
+    net_rows+="<tr><td class='iface'>$iface</td><td>$ip_cell</td><td class='mac'>$mac</td></tr>"
+  done <<<"$NET"
+
+  # Build port tags
+  build_tags() {
+    local input="$1" cls="$2"
+    echo "$input" | tr ',' '\n' | sed 's/^ //' | sort -u |
+      awk -v c="$cls" '{printf "<span class=\"tag %s\">%s</span>", c, $0}'
+  }
+
+  local tcp_tags udp_tags gpu_tags usb_tags user_tags
+  tcp_tags=$(build_tags "$TCP_PORTS" "tcp")
+  udp_tags=$(build_tags "$UDP_PORTS" "udp")
+  gpu_tags=$(build_tags "$GPU" "gpu")
+  usb_tags=$(build_tags "$USB" "")
+  user_tags=$(build_tags "$USERS" "")
+
+  cat >"$out" <<HTMLEOF
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<title>System Audit Report</title>
+<link href="https://fonts.googleapis.com/css2?family=Share+Tech+Mono&family=Rajdhani:wght@300;400;600;700&display=swap" rel="stylesheet"/>
+<style>
+  :root{--bg:#080c10;--surface:#0d1117;--border:#1e2d3d;--accent:#00e5ff;--accent2:#ff4d6d;--accent3:#69ff74;--dim:#4a6070;--text:#c9d8e8;--text-dim:#5a7080;--warn:#ffb300}
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--text);font-family:'Rajdhani',sans-serif;font-size:15px}
+  body::before{content:'';position:fixed;inset:0;background:repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,229,255,.015) 2px,rgba(0,229,255,.015) 4px);pointer-events:none;z-index:999}
+  header{border-bottom:1px solid var(--border);padding:28px 40px 20px;display:flex;align-items:flex-end;justify-content:space-between;position:relative}
+  header::after{content:'';position:absolute;bottom:0;left:0;right:0;height:1px;background:linear-gradient(90deg,transparent,var(--accent),transparent)}
+  h1{font-family:'Share Tech Mono',monospace;font-size:22px;color:var(--accent);letter-spacing:3px;text-transform:uppercase}
+  .sub{font-size:12px;color:var(--dim);letter-spacing:2px;margin-top:4px;font-family:'Share Tech Mono',monospace}
+  .hdr-right{text-align:right;font-family:'Share Tech Mono',monospace;font-size:11px;color:var(--dim);line-height:1.8}
+  .dot{display:inline-block;width:7px;height:7px;border-radius:50%;background:var(--accent3);margin-right:6px;animation:pulse 2s infinite}
+  @keyframes pulse{0%,100%{opacity:1}50%{opacity:.3}}
+  main{padding:32px 40px;display:grid;grid-template-columns:1fr 1fr;gap:20px}
+  .full{grid-column:1/-1}
+  .card{background:var(--surface);border:1px solid var(--border);border-radius:2px;overflow:hidden;animation:fi .4s ease both}
+  @keyframes fi{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+  .ch{display:flex;align-items:center;gap:10px;padding:10px 16px;border-bottom:1px solid var(--border);background:rgba(0,229,255,.03)}
+  .ch h2{font-size:11px;letter-spacing:2.5px;text-transform:uppercase;color:var(--accent);font-family:'Share Tech Mono',monospace}
+  .cb{padding:16px}
+  .kv{display:flex;flex-direction:column;gap:8px}
+  .kv-row{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:8px;border-bottom:1px solid rgba(30,45,61,.6);gap:12px}
+  .kv-row:last-child{border-bottom:none;padding-bottom:0}
+  .kv-label{font-size:11px;color:var(--text-dim);letter-spacing:1px;text-transform:uppercase;white-space:nowrap;flex-shrink:0}
+  .kv-value{font-family:'Share Tech Mono',monospace;font-size:13px;color:var(--text);text-align:right;word-break:break-all}
+  .hi{color:var(--accent)}.good{color:var(--accent3)}.warn{color:var(--warn)}
+  .tags{display:flex;flex-wrap:wrap;gap:6px;margin-top:4px}
+  .tag{font-family:'Share Tech Mono',monospace;font-size:11px;padding:3px 8px;border-radius:2px;background:rgba(0,229,255,.07);border:1px solid rgba(0,229,255,.15);color:var(--accent)}
+  .tag.tcp{background:rgba(255,77,109,.07);border-color:rgba(255,77,109,.2);color:var(--accent2)}
+  .tag.udp{background:rgba(255,179,0,.07);border-color:rgba(255,179,0,.2);color:var(--warn)}
+  .tag.gpu{background:rgba(105,255,116,.07);border-color:rgba(105,255,116,.2);color:var(--accent3)}
+  .nt{width:100%;border-collapse:collapse}
+  .nt th{font-size:10px;letter-spacing:1.5px;color:var(--dim);text-transform:uppercase;text-align:left;padding:0 0 8px;border-bottom:1px solid var(--border);font-family:'Share Tech Mono',monospace}
+  .nt td{padding:8px 0;font-family:'Share Tech Mono',monospace;font-size:12px;border-bottom:1px solid rgba(30,45,61,.5)}
+  .nt tr:last-child td{border-bottom:none}
+  .iface{color:var(--accent);font-weight:bold;padding-right:16px}.mac{color:var(--dim);font-size:11px}
+  .summary{grid-column:1/-1;border:1px solid var(--border);border-left:3px solid var(--accent);background:var(--surface);padding:14px 20px;display:flex;gap:40px;flex-wrap:wrap;align-items:center}
+  .si .val{font-family:'Share Tech Mono',monospace;font-size:22px;color:var(--accent);display:block}
+  .si .lbl{font-size:10px;letter-spacing:1.5px;text-transform:uppercase;color:var(--dim)}
+  .sd{width:1px;height:36px;background:var(--border)}
+  footer{border-top:1px solid var(--border);padding:14px 40px;display:flex;justify-content:space-between;font-family:'Share Tech Mono',monospace;font-size:10px;color:var(--dim);letter-spacing:1px}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>&#x25A3; System Audit Report</h1>
+    <p class="sub">OS &amp; Software &middot; Hardware Inventory &middot; Network Exposure</p>
+  </div>
+  <div class="hdr-right">
+    <div><span class="dot"></span>SNAPSHOT</div>
+    <div>${TIMESTAMP}</div>
+    <div>AUDIT-TOOL v1.0</div>
+  </div>
+</header>
+<main>
+  <div class="summary">
+    <div class="si"><span class="val">${OS^^}</span><span class="lbl">OS</span></div>
+    <div class="sd"></div>
+    <div class="si"><span class="val">${UPTIME/up /}</span><span class="lbl">Uptime</span></div>
+    <div class="sd"></div>
+    <div class="si"><span class="val">${PKGS}</span><span class="lbl">Packages</span></div>
+    <div class="sd"></div>
+    <div class="si"><span class="val">$((TCP_COUNT + UDP_COUNT))</span><span class="lbl">Open Ports</span></div>
+    <div class="sd"></div>
+    <div class="si"><span class="val">$(echo "$USERS" | tr ',' '\n' | wc -l | tr -d ' ')</span><span class="lbl">Logged-in Users</span></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Operating System</h2></div>
+    <div class="cb"><div class="kv">
+      <div class="kv-row"><span class="kv-label">OS</span><span class="kv-value hi">${OS}</span></div>
+      <div class="kv-row"><span class="kv-label">Kernel</span><span class="kv-value">${KERNEL}</span></div>
+      <div class="kv-row"><span class="kv-label">Version</span><span class="kv-value">${KVER}</span></div>
+      <div class="kv-row"><span class="kv-label">Architecture</span><span class="kv-value">${ARCH}</span></div>
+      <div class="kv-row"><span class="kv-label">Uptime</span><span class="kv-value good">${UPTIME}</span></div>
+      <div class="kv-row"><span class="kv-label">Packages</span><span class="kv-value">${PKGS}</span></div>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Processor</h2></div>
+    <div class="cb"><div class="kv">
+      <div class="kv-row"><span class="kv-label">Model</span><span class="kv-value hi">${CPU_MODEL}</span></div>
+      <div class="kv-row"><span class="kv-label">Architecture</span><span class="kv-value">${CPU_ARCH}</span></div>
+      <div class="kv-row"><span class="kv-label">Cores</span><span class="kv-value">${CPU_CORES}</span></div>
+      <div class="kv-row"><span class="kv-label">Threads/Core</span><span class="kv-value">${CPU_THREADS}</span></div>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Memory (RAM)</h2></div>
+    <div class="cb"><div class="kv">
+      <div class="kv-row"><span class="kv-label">Total</span><span class="kv-value">${RAM_TOTAL}</span></div>
+      <div class="kv-row"><span class="kv-label">Used</span><span class="kv-value warn">${RAM_USED}</span></div>
+      <div class="kv-row"><span class="kv-label">Available</span><span class="kv-value good">${RAM_AVAIL}</span></div>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Disk Storage</h2></div>
+    <div class="cb"><div class="kv">
+      <div class="kv-row"><span class="kv-label">Total</span><span class="kv-value">${DISK_SIZE}</span></div>
+      <div class="kv-row"><span class="kv-label">Used</span><span class="kv-value warn">${DISK_USED}</span></div>
+      <div class="kv-row"><span class="kv-label">Available</span><span class="kv-value good">${DISK_AVAIL}</span></div>
+    </div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Graphics</h2></div>
+    <div class="cb"><div class="tags">${gpu_tags}</div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Motherboard</h2></div>
+    <div class="cb"><div class="kv">
+      <div class="kv-row"><span class="kv-label">Manufacturer</span><span class="kv-value hi">${MB_MFR}</span></div>
+      <div class="kv-row"><span class="kv-label">Product</span><span class="kv-value">${MB_PROD}</span></div>
+      <div class="kv-row"><span class="kv-label">Version</span><span class="kv-value">${MB_VER}</span></div>
+    </div></div>
+  </div>
+
+  <div class="card full">
+    <div class="ch"><h2>Network Interfaces</h2></div>
+    <div class="cb">
+      <table class="nt">
+        <thead><tr><th>Interface</th><th>IP Address</th><th>MAC Address</th></tr></thead>
+        <tbody>${net_rows}</tbody>
+      </table>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>TCP Open Ports (${TCP_COUNT})</h2></div>
+    <div class="cb"><div class="tags">${tcp_tags}</div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>UDP Open Ports (${UDP_COUNT})</h2></div>
+    <div class="cb"><div class="tags">${udp_tags}</div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>Logged-in Users</h2></div>
+    <div class="cb"><div class="tags">${user_tags}</div></div>
+  </div>
+
+  <div class="card">
+    <div class="ch"><h2>USB Devices</h2></div>
+    <div class="cb"><div class="tags">${usb_tags}</div></div>
+  </div>
+
+</main>
+<footer>
+  <span>SYSTEM AUDIT REPORT // CONFIDENTIAL</span>
+  <span>${TIMESTAMP}</span>
+</footer>
+</body>
+</html>
+HTMLEOF
+
+  echo "$out"
+}
+
+# ── PDF EXPORT ────────────────────────────────────────────────────────────────
+export_pdf() {
+  local out="system_audit_${FILENAME_TS}.pdf"
+  local tmp_md
+  tmp_md=$(mktemp /tmp/audit_XXXXXX.md)
+
+  {
+    echo "---"
+    echo "title: 'System Audit Report'"
+    echo "date: '${TIMESTAMP}'"
+    echo "geometry: margin=2cm"
+    echo "fontsize: 11pt"
+    echo "---"
+    echo ""
+    echo "## Operating System"
+    echo ""
+    echo "| Field | Value |"
+    echo "|---|---|"
+    echo "| OS | ${OS} |"
+    echo "| Kernel | ${KERNEL} |"
+    echo "| Kernel Version | ${KVER} |"
+    echo "| Architecture | ${ARCH} |"
+    echo "| Uptime | ${UPTIME} |"
+    echo "| Packages | ${PKGS} |"
+    echo "| Logged-in Users | ${USERS} |"
+    echo ""
+    echo "## Hardware"
+    echo ""
+    echo "| Field | Value |"
+    echo "|---|---|"
+    echo "| CPU Model | ${CPU_MODEL} |"
+    echo "| CPU Architecture | ${CPU_ARCH} |"
+    echo "| Cores | ${CPU_CORES} |"
+    echo "| Threads | ${CPU_THREADS} |"
+    echo "| GPU | ${GPU} |"
+    echo "| RAM Total | ${RAM_TOTAL} |"
+    echo "| RAM Used | ${RAM_USED} |"
+    echo "| RAM Available | ${RAM_AVAIL} |"
+    echo "| Disk Size | ${DISK_SIZE} |"
+    echo "| Disk Used | ${DISK_USED} |"
+    echo "| Disk Available | ${DISK_AVAIL} |"
+    echo "| Motherboard | ${MB_MFR} ${MB_PROD} v${MB_VER} |"
+    echo ""
+    echo "## Network Interfaces"
+    echo ""
+    echo "| Interface | IP | MAC |"
+    echo "|---|---|---|"
+    while IFS= read -r line; do
+      local iface ip mac
+      iface=$(echo "$line" | awk '{print $1}')
+      ip=$(echo "$line" | grep -oP 'IP:\K[^\s]+')
+      mac=$(echo "$line" | grep -oP 'MAC:\K[^\s]+')
+      echo "| ${iface} | ${ip} | ${mac} |"
+    done <<<"$NET"
+    echo ""
+    echo "## Open Ports"
+    echo ""
+    echo "| Protocol | Count | Ports |"
+    echo "|---|---|---|"
+    echo "| TCP | ${TCP_COUNT} | ${TCP_PORTS} |"
+    echo "| UDP | ${UDP_COUNT} | ${UDP_PORTS} |"
+    echo ""
+    echo "## USB Devices"
+    echo ""
+    echo "${USB}" | tr ',' '\n' | sed 's/^ //' | while read -r dev; do
+      echo "- ${dev}"
+    done
+  } >"$tmp_md"
+
+  pandoc "$tmp_md" \
+    --pdf-engine=pdflatex \
+    --variable colorlinks=true \
+    -o "$out" 2>/dev/null
+
+  rm -f "$tmp_md"
+  echo "$out"
+}
+
+# ── DISPATCH ──────────────────────────────────────────────────────────────────
+run_export() {
+  local choice="$1"
+  local formats=()
+
+  case "$choice" in
+  1) formats=("html") ;;
+  2) formats=("txt") ;;
+  3) formats=("csv") ;;
+  4) formats=("json") ;;
+  5) formats=("pdf") ;;
+  6) formats=("html" "txt" "csv" "json" "pdf") ;;
+  esac
+
+  echo ""
+  for fmt in "${formats[@]}"; do
+    printf "  ${DIM}Generating %s...${RESET} " "${fmt^^}"
+    case "$fmt" in
+    html) outfile=$(export_html) ;;
+    txt) outfile=$(export_txt) ;;
+    csv) outfile=$(export_csv) ;;
+    json) outfile=$(export_json) ;;
+    pdf) outfile=$(export_pdf) ;;
+    esac
+    echo -e "${GREEN}OK${RESET}"
+    echo -e "  ${GREEN}✔${RESET}  [${fmt^^}] ${CYAN}${outfile}${RESET}"
+  done
+  echo ""
+}
+
+# ── MAIN ──────────────────────────────────────────────────────────────────────
+banner
+check_deps
+check_files
+parse_data
+show_menu
+choice=$(get_choice)
+run_export "$choice"
